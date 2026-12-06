@@ -18,10 +18,12 @@
 // inverse and the re-aimed cubes explore different search trees, and the
 // best of the six is often a move or two shorter. A plain first solution of
 // at most 22 moves is always kept as a fallback, so no cube is ever left
-// unanswered.
+// unanswered. Phase 1 is also guided by an exact joint (twist, flip)
+// pruning table (see buildTFTable), which dominates the two separate
+// orientation tables and typically saves a move on about one cube in four.
 //
 // Scoring (checker): 200 + 800 * min(1, par/moves)^2 per cube, par = the
-// scramble's length less two (14..16). Practice set: ~701,000 (house
+// scramble's length less two (14..16). Practice set: 706,600 (house
 // baseline two-phase 1.0.0: 585,405). Total run time on the practice set:
 // ~11 s of the 60 s wall (tables ~1 s, fallback ~2 s, six searches ~8 s).
 
@@ -306,6 +308,32 @@ function buildPruneTable(size, moves, next, root = 0) {
   return dist;
 }
 
+// Joint (twist, flip) pruning table: exact BFS distance of the pair to
+// (0, 0), ignoring slice. 2187*2048 states, max depth 9. Any phase-1
+// sequence must orient every corner and edge, so this distance is a lower
+// bound on the remaining phase-1 moves, and it dominates the max of the
+// two separate (slice, twist) / (slice, flip) tables whenever the two
+// orientations interact. Built once, ~1-2 s, 4.5 MB.
+const TF_SIZE = 2187 * 2048;
+function buildTFTable(mt) {
+  const dist = new Uint8Array(TF_SIZE).fill(255);
+  dist[0] = 0;
+  const queue = new Int32Array(TF_SIZE);
+  let head = 0, tail = 0;
+  queue[tail++] = 0;
+  while (head < tail) {
+    const i = queue[head++];
+    const d = dist[i];
+    const twist = (i / 2048) | 0, flip = i % 2048;
+    const tb = twist * 18, fb = flip * 18;
+    for (let m = 0; m < 18; m++) {
+      const j = mt.twist[tb + m] * 2048 + mt.flip[fb + m];
+      if (dist[j] === 255) { dist[j] = d + 1; queue[tail++] = j; }
+    }
+  }
+  return dist;
+}
+
 const ALL_MOVES = Array.from({ length: 18 }, (_, m) => m);
 // Phase 2 moves only: U U2 U' R2 F2 D D2 D' L2 B2.
 const SUB_MOVES = [0, 1, 2, 4, 7, 9, 10, 11, 13, 16];
@@ -351,6 +379,8 @@ function buildTables() {
     const slice = i % N_SLICE_POS, flip = (i / N_SLICE_POS) | 0;
     return mt.flip[flip * 18 + m] * N_SLICE_POS + slicePosAfter(slice, m);
   }, SLICE_HOME);
+  // Joint exact (twist, flip) distance, ignoring slice (see buildTFTable).
+  const tfDist = buildTFTable(mt);
   // Phase-2 pruning: (slice order, corner6, parity) and (slice order,
   // edge6, parity). In the subgroup the slice position is SLICE_HOME, so the
   // slice coordinate is SLICE_HOME*24 + order and the order after a move is
@@ -364,7 +394,7 @@ function buildTables() {
     const parity = i % 2, slice = ((i / 2) | 0) % 24, c = ((i / 2 / 24) | 0);
     return (mt.edge6[c * 18 + m] * 24 + (mt.slice[(SLICE_HOME * 24 + slice) * 18 + m] % 24)) * 2 + parityAfter(parity, m);
   });
-  T = { mt, merge, p1twist, p1flip, p2corner, p2edge };
+  T = { mt, merge, p1twist, p1flip, p2corner, p2edge, tfDist };
   return T;
 }
 
@@ -393,7 +423,7 @@ const D1_ASC = Array.from({ length: 23 }, (_, i) => i);
 // nodes (or, with first, the first one found). Deterministic: the budget is
 // counted in nodes, never in wall time. Returns {moves, nodes}.
 function search(cube, maxLen, nodeBudget, first, d1order) {
-  const { mt, merge, p1twist, p1flip, p2corner, p2edge } = T;
+  const { mt, merge, p1twist, p1flip, p2corner, p2edge, tfDist } = T;
   const flip0 = COORD.flip.get(cube);
   const twist0 = COORD.twist.get(cube);
   const slice0 = COORD.slice.get(cube);
@@ -410,7 +440,7 @@ function search(cube, maxLen, nodeBudget, first, d1order) {
   let stop = false;
 
   const dist1 = (flip, twist, slicePos) =>
-    Math.max(p1flip[flip * N_SLICE_POS + slicePos], p1twist[twist * N_SLICE_POS + slicePos]);
+    Math.max(p1flip[flip * N_SLICE_POS + slicePos], p1twist[twist * N_SLICE_POS + slicePos], tfDist[twist * 2048 + flip]);
   const dist2 = (edge6, corner6, sliceOrd, parity) =>
     Math.max(p2edge[(edge6 * 24 + sliceOrd) * 2 + parity], p2corner[(corner6 * 24 + sliceOrd) * 2 + parity]);
   const parityAfter = (parity, m) => parity ^ (m % 3 === 1 ? 0 : 1);
