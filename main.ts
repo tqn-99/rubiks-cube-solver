@@ -23,9 +23,13 @@
 // orientation tables and typically saves a move on about one cube in four.
 //
 // Scoring (checker): 200 + 800 * min(1, par/moves)^2 per cube, par = the
-// scramble's length less two (14..16). Practice set: 706,600 (house
-// baseline two-phase 1.0.0: 585,405). Total run time on the practice set:
-// ~11 s of the 60 s wall (tables ~1 s, fallback ~2 s, six searches ~8 s).
+// scramble's length less two (14..16). Practice set: 716,323 (v2: 706,600;
+// house baseline two-phase 1.0.0: 585,405). v3 change vs v2: node budget per
+// improvement run raised 3,000,000 -> 6,000,000 (the only change); verified
+// paired on practice + 60 out-of-sample cubes (seed 20261207, official
+// generator rules): OOS mean 757,892 vs v2 734,709 (+23,183). Deterministic
+// (two runs byte-identical). Estimated server run time ~17 s of the 60 s
+// wall (VM CPU time ~36 s on practice; wall noisy on shared CPU).
 
 import { mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -569,7 +573,7 @@ function unrotateMoves(names, axis) {
 }
 
 // ------------------------------------------------------------------ solve one cube
-const NODES_PER_RUN = 3000000; // fixed node budget per improvement run
+const NODES_PER_RUN = 6000000; // fixed node budget per improvement run
 const IMPROVE_MAX = 20; // only look for solutions of at most 20 moves
 const FALLBACK_NODES = 20000000;
 
